@@ -2,7 +2,10 @@ import discord
 from discord.ext import commands
 import logging
 from dotenv import load_dotenv
-import os 
+import os
+import boto3          # NEW
+import json           # NEW
+import asyncio         # NEW
 
 load_dotenv()
 token = os.getenv('DISCORD_TOKEN')
@@ -16,6 +19,27 @@ bot = commands.Bot(command_prefix='!', intents=intents)
 
 secret_role = "kitty cat"
 
+# NEW: Bedrock client setup
+bedrock = boto3.client("bedrock-runtime", region_name="us-east-1")
+
+def get_cat_response(prompt: str) -> str:
+    body = {
+        "anthropic_version": "bedrock-2023-05-31",
+        "max_tokens": 300,
+        "system": "You are CatBot, a playful Discord bot cat. Respond in a fun, slightly catty way, occasionally working in 'meow'. Keep responses under 3 sentences.",
+        "messages": [{"role": "user", "content": prompt}]
+    }
+    response = bedrock.invoke_model(
+        modelId="us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        body=json.dumps(body)
+    )
+    result = json.loads(response["body"].read())
+    return result["content"][0]["text"]
+
+async def ask_catbot(prompt: str) -> str:
+    return await asyncio.to_thread(get_cat_response, prompt)
+# END NEW
+
 @bot.event
 async def on_ready():
     print(f"meow meow meow meow meow meow, I am {bot.user.name}")
@@ -28,6 +52,18 @@ async def on_member_join(member):
 async def on_message(message):
     if message.author == bot.user:
         return
+
+    # NEW: AI response when the bot is mentioned
+    if bot.user.mentioned_in(message) and not message.mention_everyone:
+        # Strip the mention text out so it's not included in the prompt sent to the model
+        prompt = message.content.replace(f"<@{bot.user.id}>", "").strip()
+        if prompt:
+            async with message.channel.typing():
+                reply = await ask_catbot(prompt)
+            await message.reply(reply)
+            return  # don't also trigger meow matching below on the same message
+    # END NEW
+
     if "meow" in message.content.lower():
         await message.channel.send(f"{message.author.mention} MEOW MEOW MEOW")
     if "meow meow" in message.content.lower():
@@ -73,5 +109,5 @@ async def secret(ctx):
 async def secret_error(ctx, error):
     if isinstance(error, commands.MissingRole):
         await ctx.send("You do not have permission to do that")
-    
+
 bot.run(token, log_handler=handler, log_level=logging.DEBUG)
